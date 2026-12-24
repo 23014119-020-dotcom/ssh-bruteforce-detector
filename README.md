@@ -94,3 +94,7 @@ someone else, and one who puts HTML in it to attack the report.
 ## How it was built
 
 Built with help from an AI assistant (Claude).
+
+## Copyright
+
+Copyright 2026 Muhammad Qasim Imtiaz. All rights reserved.
