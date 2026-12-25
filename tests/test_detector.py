@@ -52,8 +52,47 @@ def test_ignores_other_programs_key_logins_and_junk():
     assert sd.parse([
         line(FAILED, program="fake"),
         line("Accepted publickey for ali from 198.51.100.7 port 2 ssh2: RSA SHA256:x"),
-        "", "not a log line", line("Invalid user bob from 203.0.113.5 port 4000"),
+        "", "not a log line", line("Connection closed by 203.0.113.5 port 4000 [preauth]"),
     ], AS_OF) == []
+
+
+def key_only_log(users, valid=()):
+    """What sshd writes with PasswordAuthentication no: never a "Failed password"."""
+    lines = []
+    for i, user in enumerate(users):
+        end = f"203.0.113.5 port {4000 + i}"
+        state = "authenticating" if user in valid else "invalid"
+        if user not in valid:
+            lines.append(line(f"Invalid user {user} from {end}"))
+        lines.append(line(f"Connection closed by {state} user {user} {end} [preauth]"))
+    return lines
+
+
+def test_key_only_server_is_not_quiet():
+    logins = sd.parse(key_only_log(["alice", "bob", "deploy", "test", "oracle"]), AS_OF)
+    assert [x.user for x in logins] == ["alice", "bob", "deploy", "test", "oracle"]
+    assert rules(sd.detect(logins)) == ["password-spray"]
+
+
+def test_key_only_server_attack_on_a_real_account():
+    logins = sd.parse(key_only_log(["root"] * 5, valid=["root"]), AS_OF)
+    assert rules(sd.detect(logins)) == ["brute-force"]
+
+
+def test_password_server_guess_is_not_counted_twice():
+    assert len(sd.parse([
+        line("Invalid user bob from 203.0.113.5 port 4000"),
+        line("Failed password for invalid user bob from 203.0.113.5 port 4000 ssh2"),
+        line("Connection closed by invalid user bob 203.0.113.5 port 4000 [preauth]"),
+        line(FAILED.replace("4000", "4001")),
+        line("Connection closed by authenticating user root 203.0.113.5 port 4001 [preauth]"),
+    ], AS_OF)) == 2
+
+
+def test_attacker_cannot_fake_the_address_on_a_key_only_server():
+    [found] = sd.parse(
+        [line("Invalid user x from 8.8.8.8 port 22 from 203.0.113.5 port 9")], AS_OF)
+    assert found.ip == "203.0.113.5"
 
 
 def test_repeated_message_counts_every_time():

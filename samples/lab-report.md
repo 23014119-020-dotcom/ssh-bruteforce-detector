@@ -1,6 +1,6 @@
 # SSH attack report
 
-Password logins read: 25. Alerts: 4.
+Login attempts read: 25. Alerts: 4.
 
 ## 1. Login succeeded right after an attack
 

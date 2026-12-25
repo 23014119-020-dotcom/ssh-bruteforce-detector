@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 # OpenSSH 9.8 and newer log as "sshd-session" instead of "sshd".
 LINE = re.compile(
     r"^(?P<time>\d{4}-\d\d-\d\dT\S+|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) "
-    r"\S+ sshd(?:-session)?\[\d+\]: (?P<message>.*)$"
+    r"\S+ sshd(?:-session)?\[(?P<pid>\d+)\]: (?P<message>.*)$"
 )
 # rsyslog can squash identical lines into one.
 REPEATED = re.compile(r"^message repeated (?P<times>\d+) times: \[ (?P<message>.*)\]$")
@@ -34,9 +34,19 @@ REPEATED = re.compile(r"^message repeated (?P<times>\d+) times: \[ (?P<message>.
 # we take the LAST address on the line, which is the one sshd wrote itself.
 LOGIN = re.compile(
     r"^(?P<result>Failed|Accepted) (?P<method>\S+) for (?P<invalid>invalid user )?"
-    r"(?P<user>.*) from (?P<ip>\S+) port \d+ ssh2$"
+    r"(?P<user>.*) from (?P<ip>\S+) port (?P<port>\d+) ssh2$"
 )
 PASSWORD_METHODS = {"password", "keyboard-interactive/pam"}
+# A server that accepts only SSH keys never writes "Failed password". An attack on it
+# shows up as "Invalid user bob from ..." when the account does not exist, and as
+# "Connection closed by authenticating user root ..." when it does.
+KEY_ONLY = [
+    re.compile(r"^Invalid user (?P<user>.*) from (?P<ip>\S+) port (?P<port>\d+)$"),
+    re.compile(
+        r"^(?:Connection (?:closed|reset) by|Disconnected from) authenticating user "
+        r"(?P<user>.*) (?P<ip>\S+) port (?P<port>\d+) \[preauth\]$"
+    ),
+]
 
 
 @dataclass(frozen=True)
@@ -65,8 +75,8 @@ def parse_time(text, as_of):
 
 
 def parse(lines, as_of):
-    """Return password logins sorted by time. All other lines are ignored."""
-    logins = []
+    """Return login attempts sorted by time. All other lines are ignored."""
+    logins, maybe, password_tried = [], [], set()
     for line in lines:
         outer = LINE.match(line.rstrip("\r\n"))
         if not outer:
@@ -76,14 +86,26 @@ def parse(lines, as_of):
         if repeated:
             message, times = repeated["message"], int(repeated["times"])
         found = LOGIN.match(message)
-        if not found or found["method"] not in PASSWORD_METHODS:
+        if found and found["method"] not in PASSWORD_METHODS:
+            continue
+        key_only = None if found else next(filter(None, (p.match(message) for p in KEY_ONLY)), None)
+        match = found or key_only
+        if not match:
             continue
         try:
             time = parse_time(outer["time"], as_of)
-            ip = str(ipaddress.ip_address(found["ip"]))
+            ip = str(ipaddress.ip_address(match["ip"]))
         except ValueError:
             continue
-        logins += [Login(time, ip, found["user"], found["result"] == "Accepted")] * times
+        connection = (outer["pid"], ip, match["port"])
+        if found:
+            password_tried.add(connection)
+            logins += [Login(time, ip, found["user"], found["result"] == "Accepted")] * times
+        else:
+            maybe.append((connection, Login(time, ip, key_only["user"], False)))
+    # A password server writes these lines too, next to "Failed password" for the same
+    # connection. Those guesses are already counted, so do not count them twice.
+    logins += [login for connection, login in maybe if connection not in password_tried]
     return sorted(logins, key=lambda login: login.time)
 
 
@@ -255,7 +277,7 @@ def short_list(values, quote="", limit=8):
 
 
 def to_text(alerts, total):
-    lines = [f"{total} password logins read, {len(alerts)} alerts"]
+    lines = [f"{total} login attempts read, {len(alerts)} alerts"]
     for a in map(to_dict, alerts):
         lines += [
             "",
@@ -271,7 +293,7 @@ def to_text(alerts, total):
 
 
 def to_markdown(alerts, total):
-    lines = ["# SSH attack report", "", f"Password logins read: {total}. Alerts: {len(alerts)}.", ""]
+    lines = ["# SSH attack report", "", f"Login attempts read: {total}. Alerts: {len(alerts)}.", ""]
     if not alerts:
         lines.append("No attack pattern was found.")
     for number, a in enumerate(map(to_dict, alerts), 1):
