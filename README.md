@@ -23,7 +23,7 @@ python ssh_detector.py samples/lab-auth.log
 ```
 
 ```text
-25 password logins read, 4 alerts
+25 login attempts read, 4 alerts
 
 [CRITICAL] Login succeeded right after an attack
   time    2026-12-23T20:50:14 to 2026-12-23T20:50:37
@@ -77,7 +77,10 @@ It has not been used on a company network.
 - A slow attacker, for example one guess every 5 minutes, stays under the threshold.
 - A real user who mistypes 5 times and then gets in looks the same as a break-in. An analyst
   has to check. Use `--allow` for trusted networks.
-- It reads password logins only. Servers that accept only SSH keys do not log these lines.
+- On a server that accepts only SSH keys, sshd never writes "Failed password". The tool counts
+  "Invalid user" and "Connection closed by authenticating user" lines there instead. A person
+  who connects and gives up looks the same in those lines. Successful key logins are not read,
+  so a break-in with a stolen key is not reported.
 - It reads a saved log. It is not live, and it does not block anyone.
 - Dates without a time zone are treated as UTC.
 
@@ -94,6 +97,10 @@ someone else, and one who puts HTML in it to attack the report.
 ## How it was built
 
 Built with help from an AI assistant (Claude).
+
+## Thanks
+
+A reader on LinkedIn reported that attacks on key-only servers were missed.
 
 ## Copyright
 
