@@ -42,6 +42,12 @@ On your own server:
 sudo python3 ssh_detector.py /var/log/auth.log --format markdown > report.md
 ```
 
+Debian 12 and Fedora do not write that file by default. Read the journal instead:
+
+```bash
+sudo journalctl -t sshd -t sshd-session -o short-iso | python3 ssh_detector.py -
+```
+
 | Option | Meaning |
 | --- | --- |
 | `--threshold 5` | how many failures (or accounts, or addresses) is too many |
