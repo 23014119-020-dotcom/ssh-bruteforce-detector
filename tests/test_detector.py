@@ -95,6 +95,22 @@ def test_attacker_cannot_fake_the_address_on_a_key_only_server():
     assert found.ip == "203.0.113.5"
 
 
+def test_journalctl_output_from_a_pipe(monkeypatch, capsys):
+    """Debian 12 and Fedora have no auth.log: people pipe journalctl into "-"."""
+    default = "Dec 01 09:00:0{} server sshd[10]: "
+    short_iso = "2026-12-01T09:00:0{}+0000 server sshd-session[10]: "
+    newer_short_iso = "2026-12-01T09:00:0{}+00:00 server sshd-session[10]: "
+    for start in (default, short_iso, newer_short_iso):
+        log = ["-- Boot 0123456789abcdef0123456789abcdef --\n"] + [
+            start.format(i) + f"Invalid user bob from 203.0.113.5 port {4000 + i}\n"
+            for i in range(5)
+        ]
+        monkeypatch.setattr(sys, "stdin", log)
+        assert sd.main(["-", "--as-of", "2026-12-23", "--format", "json"]) == 1
+        [alert] = json.loads(capsys.readouterr().out)["alerts"]
+        assert (alert["rule"], alert["failed_logins"]) == ("brute-force", 5)
+
+
 def test_repeated_message_counts_every_time():
     assert len(sd.parse([line(f"message repeated 3 times: [ {FAILED}]")], AS_OF)) == 3
 
